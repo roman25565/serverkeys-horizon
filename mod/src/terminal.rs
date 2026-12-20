@@ -8,12 +8,13 @@
 //! so typing costs the server nothing. Clicks on the grid go back as actions on
 //! `global_storage:act`. A client without this mod sees the chest's own pages instead.
 
-use horizon_client::mod_api::*;
+use crate::words::t as tr;
+use mod_api::*;
 use std::collections::HashMap;
 use std::time::Instant;
 
-pub const TO_CLIENT: &str = "global_storage:term";
-pub const TO_SERVER: &str = "global_storage:act";
+pub const TO_CLIENT: &str = "serverkeys:term";
+pub const TO_SERVER: &str = "serverkeys:act";
 const FIELD: char = '\u{1f}';
 const RECORD: char = '\u{1e}';
 
@@ -23,16 +24,18 @@ const COLS: usize = 9;
 const ROWS: usize = 6;
 const MAX_SEARCH: usize = 50;
 
-// Colours (ARGB / RGB).
-const PANEL: u32 = 0xFFC6_C6C6;
-const PANEL_DARK: u32 = 0xFF55_5555;
-const PANEL_LIGHT: u32 = 0xFFFF_FFFF;
-const BOX_BORDER: u32 = 0xFFA0_A0A0;
-const BOX: u32 = 0xFF00_0000;
-const HOVER: u32 = 0x80FF_FFFF;
-const BUTTON: u32 = 0xFF8B_8B8B;
-const BUTTON_HOVER: u32 = 0xFFA8_A8D8;
-const LABEL: u32 = 0x40_4040;
+// Colours (ARGB / RGB), the perk screen's night: dark glass, cold silver lines, pale text.
+const PANEL: u32 = 0xF60A_0E16;
+const EDGE: u32 = 0xFF3A_4458;
+const SLOT: u32 = 0xFF14_1A26;
+const BOX_BORDER: u32 = 0xFF5A_6478;
+const BOX: u32 = 0xFF04_060A;
+const HOVER: u32 = 0x50FF_FFFF;
+const TRACK: u32 = 0xFF1A_2030;
+const THUMB: u32 = 0xFFD8_E2F0;
+const LABEL: u32 = 0x8C96_A8;
+const TEXT: u32 = 0xC4CA_D4;
+const DIM: u32 = 0x9AA4_B6;
 const WHITE: u32 = 0xFF_FFFF;
 const GRAY: u32 = 0xA0_A0A0;
 const GOLD: u32 = 0xFF_AA00;
@@ -56,16 +59,16 @@ impl Sort {
     }
     fn label(self) -> &'static str {
         match self {
-            Sort::Count => "К-сть",
-            Sort::Name => "А-Я",
-            Sort::Mod => "Мод",
+            Sort::Count => tr("К-сть"),
+            Sort::Name => tr("А-Я"),
+            Sort::Mod => tr("Мод"),
         }
     }
     fn title(self) -> &'static str {
         match self {
-            Sort::Count => "за кількістю",
-            Sort::Name => "за назвою (А-Я)",
-            Sort::Mod => "за модом",
+            Sort::Count => tr("за кількістю"),
+            Sort::Name => tr("за назвою (А-Я)"),
+            Sort::Mod => tr("за модом"),
         }
     }
 }
@@ -130,6 +133,24 @@ impl Layout {
     fn top(&self) -> [f32; 4] {
         [self.x, self.y, 190.0, 138.0]
     }
+}
+
+/// A button as on the perk screen's top bar: its label in capitals, white with a line under it
+/// when the mouse is over it.
+fn text_button(host: &dyn ClientHost, batch: &mut dyn DrawContext, r: [f32; 4], label: &str, hot: bool) {
+    let w = batch.text_width(label);
+    batch.text(label, [(r[0] + (r[2] - w) / 2.0).round(), r[1] + 2.0], if hot { WHITE } else { DIM }, true);
+    if hot {
+        batch.fill([r[0] + 2.0, r[1] + r[3] - 1.0, r[2] - 4.0, 1.0], 0xFFE6_EEFA);
+    }
+}
+
+/// A one-pixel frame.
+fn outline(host: &dyn ClientHost, batch: &mut dyn DrawContext, r: [f32; 4], argb: u32) {
+    batch.fill([r[0], r[1], r[2], 1.0], argb);
+    batch.fill([r[0], r[1] + r[3] - 1.0, r[2], 1.0], argb);
+    batch.fill([r[0], r[1], 1.0, r[3]], argb);
+    batch.fill([r[0] + r[2] - 1.0, r[1], 1.0, r[3]], argb);
 }
 
 fn inside(r: [f32; 4], p: [f32; 2]) -> bool {
@@ -243,7 +264,7 @@ impl Terminal {
     }
 
     /// Records from the server. Returns false on `close`.
-    pub fn apply(&mut self, text: &str) -> bool {
+    pub fn apply(&mut self, host: &dyn Host, text: &str) -> bool {
         for record in text.split(RECORD) {
             let f: Vec<&str> = record.split(FIELD).collect();
             match f.as_slice() {
@@ -260,10 +281,11 @@ impl Terminal {
                         continue;
                     };
                     let item = hay.split(' ').next().unwrap_or("minecraft:barrier").to_owned();
-                    let stack = horizon_client::item_data::parse_stack(snbt)
-                        .ok()
-                        .flatten()
-                        .unwrap_or_else(|| ItemStack::new(&item, 1));
+                    let stack = host.item_from_snbt(snbt).or_else(|| {
+                        let key = host.item_key(&Identifier::parse(&item).ok()?)?;
+                        ItemStack::new(key, 1)
+                    });
+                    let Some(stack) = stack else { continue };
                     self.entries.insert(
                         id,
                         Entry {
@@ -298,52 +320,53 @@ impl Terminal {
     }
 
     /// The terminal belongs on this screen: the chest the server opened for it.
-    pub fn on(&self, screen: &NativeScreenView) -> bool {
-        screen.menu == Some(MENU) && screen.title.is_some_and(|t| t.plain() == self.title)
+    pub fn on(&self, screen: &ScreenView<'_>) -> bool {
+        screen.menu == Some(MENU) && screen.title.is_some_and(|t| plain(t) == self.title)
     }
 
-    pub fn draw(&mut self, host: &dyn Host, batch: &mut HudBatch, screen: &NativeScreenView) {
+    pub fn draw(&mut self, host: &dyn ClientHost, batch: &mut dyn DrawContext, screen: &ScreenView<'_>) {
         let l = Layout::new(screen.rect);
         let mouse = screen.mouse;
-        // The chest's title row and the inventory's label row: our own there.
-        host.fill(batch, [l.x + 4.0, l.y + 3.0, 168.0, 14.0], PANEL);
-        host.fill(batch, l.status(), PANEL);
+        // Our own glass over the chest's upper half (the grid, the title row and the inventory's
+        // label row), framed by a thin silver edge; a faint square under each slot.
+        let top = [l.x + 3.0, l.y + 2.0, 170.0, 137.0];
+        batch.fill([top[0] - 1.0, top[1] - 1.0, top[2] + 2.0, top[3] + 2.0], EDGE);
+        batch.fill(top, PANEL);
+        for cell in 0..COLS * ROWS {
+            let [sx, sy] = l.slot(cell);
+            batch.fill([sx - 1.0, sy - 1.0, 18.0, 18.0], 0xFF0E_1320);
+            batch.fill([sx, sy, 16.0, 16.0], SLOT);
+        }
+        let g = l.grid();
+        batch.fill([g[0], g[1] + g[3] + 1.0, g[2], 1.0], EDGE);
 
         // The search box.
         let r = l.search();
-        host.fill(batch, r, BOX_BORDER);
-        host.fill(batch, [r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], BOX);
+        batch.fill(r, BOX_BORDER);
+        batch.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], BOX);
         let blink = self.opened.is_none_or(|t| t.elapsed().as_millis() / 500 % 2 == 0);
         if self.search.is_empty() {
-            host.text(batch, "Пошук…", [r[0] + 3.0, r[1] + 2.0], GRAY, false);
+            batch.text(tr("Пошук…"), [r[0] + 3.0, r[1] + 2.0], GRAY, false);
             if blink {
-                host.text(batch, "_", [r[0] + 3.0, r[1] + 2.0], WHITE, false);
+                batch.text("_", [r[0] + 3.0, r[1] + 2.0], WHITE, false);
             }
         } else {
             // The end of the text when it is longer than the box.
             let mut shown: String = self.search.clone();
-            while host.text_width(&shown) > r[2] - 12.0 && !shown.is_empty() {
+            while batch.text_width(&shown) > r[2] - 12.0 && !shown.is_empty() {
                 shown.remove(0);
             }
-            host.text(batch, &shown, [r[0] + 3.0, r[1] + 2.0], WHITE, false);
+            batch.text(&shown, [r[0] + 3.0, r[1] + 2.0], WHITE, false);
             if blink {
-                let w = host.text_width(&shown);
-                host.text(batch, "_", [r[0] + 3.0 + w, r[1] + 2.0], WHITE, false);
+                let w = batch.text_width(&shown);
+                batch.text("_", [r[0] + 3.0 + w, r[1] + 2.0], WHITE, false);
             }
         }
 
         // The sort button.
         let r = l.sort();
         let hot = inside(r, mouse);
-        host.fill(batch, r, if hot { PANEL_LIGHT } else { PANEL_DARK });
-        host.fill(
-            batch,
-            [r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0],
-            if hot { BUTTON_HOVER } else { BUTTON },
-        );
-        let label = self.sort.label();
-        let w = host.text_width(label);
-        host.text(batch, label, [r[0] + (r[2] - w) / 2.0, r[1] + 2.0], WHITE, true);
+        text_button(host, batch, r, &self.sort.label().to_uppercase(), hot);
 
         // The grid.
         let total_kinds = self.entries.len();
@@ -356,50 +379,43 @@ impl Terminal {
             };
             let [sx, sy] = l.slot(cell);
             let e = &self.entries[&id];
-            host.item_stack(batch, &e.stack, [sx, sy], 16.0);
+            batch.item_stack(&e.stack, [sx, sy], 16.0);
             let label = short(e.count);
-            let w = host.text_width(&label);
-            host.text(batch, &label, [sx + 17.0 - w, sy + 9.0], WHITE, true);
+            let w = batch.text_width(&label);
+            batch.text(&label, [sx + 17.0 - w, sy + 9.0], WHITE, true);
             if inside([sx - 1.0, sy - 1.0, 18.0, 18.0], mouse) {
-                host.fill(batch, [sx, sy, 16.0, 16.0], HOVER);
+                batch.fill([sx, sy, 16.0, 16.0], HOVER);
+                outline(host, batch, [sx - 1.0, sy - 1.0, 18.0, 18.0], 0xFFE6_EEFA);
                 hovered = Some(id);
             }
         }
         if shown_len == 0 {
             let msg = if self.entries.is_empty() {
-                "Склад порожній: клацни свій предмет унизу"
+                tr("Склад порожній: клацни свій предмет унизу")
             } else {
-                "Нічого не знайдено"
+                tr("Нічого не знайдено")
             };
             let g = l.grid();
-            let w = host.text_width(msg);
-            host.text(batch, msg, [g[0] + (g[2] - w) / 2.0, g[1] + 46.0], LABEL, false);
+            let w = batch.text_width(msg);
+            batch.text(msg, [g[0] + (g[2] - w) / 2.0, g[1] + 46.0], TEXT, true);
         }
 
         // The scrollbar.
         let r = l.scrollbar();
-        host.fill(batch, [r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], PANEL_DARK);
-        host.fill(batch, r, 0xFF37_3737);
+        batch.fill([r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], EDGE);
+        batch.fill(r, TRACK);
         let max = self.max_scroll();
         let thumb_h = if max == 0 { r[3] } else { (r[3] * ROWS as f32 / (max + ROWS) as f32).max(10.0) };
         let thumb_y = if max == 0 { r[1] } else { r[1] + (r[3] - thumb_h) * self.scroll as f32 / max as f32 };
-        host.fill(batch, [r[0], thumb_y, r[2], thumb_h], if max == 0 { BUTTON } else { PANEL });
+        batch.fill([r[0] + 3.0, thumb_y, r[2] - 6.0, thumb_h], if max == 0 { 0xFF3A_4458 } else { THUMB });
 
         // The status line and the deposit button.
         let st = l.status();
-        let status = format!("{} видів · {}", group(total_kinds as u64), short(total.min(u128::from(u64::MAX)) as u64));
-        host.text(batch, &status, [st[0] + 1.0, st[1] + 2.0], LABEL, false);
+        let status = format!("{} {} · {}", group(total_kinds as u64), tr("видів"), short(total.min(u128::from(u64::MAX)) as u64));
+        batch.text(&status, [st[0] + 1.0, st[1] + 2.0], LABEL, true);
         let r = l.deposit();
         let hot_deposit = inside(r, mouse);
-        host.fill(batch, r, if hot_deposit { PANEL_LIGHT } else { PANEL_DARK });
-        host.fill(
-            batch,
-            [r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0],
-            if hot_deposit { BUTTON_HOVER } else { BUTTON },
-        );
-        let label = "Покласти";
-        let w = host.text_width(label);
-        host.text(batch, label, [r[0] + (r[2] - w) / 2.0, r[1] + 2.0], WHITE, true);
+        text_button(host, batch, r, &tr("Покласти").to_uppercase(), hot_deposit);
 
         // Tooltips, last so they lie over everything.
         let at = [mouse[0] + 8.0, mouse[1] - 12.0];
@@ -407,48 +423,48 @@ impl Terminal {
             let e = &self.entries[&id];
             let mut lines = vec![
                 Text::literal(e.name.clone()).with_color(WHITE),
-                Text::literal(format!("У сховищі: {}", group(e.count))).with_color(GOLD),
+                Text::literal(format!("{}: {}", tr("У сховищі"), group(e.count))).with_color(GOLD),
             ];
-            let max = host.max_stack_size(&e.id).unwrap_or(64).max(1);
+            let max = host.max_stack_size(e.stack.item()).unwrap_or(64).max(1);
             if max > 1 && e.count >= u64::from(max) {
                 let (full, rest) = (e.count / u64::from(max), e.count % u64::from(max));
                 let stacks = if rest == 0 {
-                    format!("{} ст.", group(full))
+                    format!("{} {}", group(full), tr("ст."))
                 } else {
-                    format!("{} ст. + {rest}", group(full))
+                    format!("{} {} + {rest}", group(full), tr("ст."))
                 };
                 lines.push(Text::literal(stacks).with_color(GRAY));
             }
-            lines.push(Text::literal("ЛКМ — стак · ПКМ — 1 шт.").with_color(DARK_GRAY));
-            lines.push(Text::literal("Shift+клік — скільки влізе").with_color(DARK_GRAY));
-            host.gui_tooltip(batch, &lines, at);
+            lines.push(Text::literal(tr("ЛКМ — стак · ПКМ — 1 шт.")).with_color(DARK_GRAY));
+            lines.push(Text::literal(tr("Shift+клік — скільки влізе")).with_color(DARK_GRAY));
+            batch.gui_tooltip(&lines, at);
         } else if hot {
             let lines = [
-                Text::literal("Сортування").with_color(WHITE),
+                Text::literal(tr("Сортування")).with_color(WHITE),
                 Text::literal(self.sort.title()).with_color(GOLD),
-                Text::literal("ЛКМ — далі · ПКМ — назад").with_color(DARK_GRAY),
+                Text::literal(tr("ЛКМ — далі · ПКМ — назад")).with_color(DARK_GRAY),
             ];
-            host.gui_tooltip(batch, &lines, at);
+            batch.gui_tooltip(&lines, at);
         } else if hot_deposit {
             let lines = [
-                Text::literal("Покласти на склад").with_color(WHITE),
-                Text::literal("ЛКМ — усе з інвентаря").with_color(GRAY),
-                Text::literal("ПКМ — лише те, що вже є на складі").with_color(GRAY),
-                Text::literal("Або клік / Shift+клік по предмету внизу").with_color(DARK_GRAY),
+                Text::literal(tr("Покласти на склад")).with_color(WHITE),
+                Text::literal(tr("ЛКМ — усе з інвентаря")).with_color(GRAY),
+                Text::literal(tr("ПКМ — лише те, що вже є на складі")).with_color(GRAY),
+                Text::literal(tr("Або клік / Shift+клік по предмету внизу")).with_color(DARK_GRAY),
             ];
-            host.gui_tooltip(batch, &lines, at);
+            batch.gui_tooltip(&lines, at);
         } else if inside(l.search(), mouse) {
             let lines = [
-                Text::literal("Просто друкуй: назва українською чи англійською").with_color(WHITE),
-                Text::literal("@мод — лише предмети мода (@create)").with_color(GRAY),
-                Text::literal("ПКМ або Delete — очистити").with_color(DARK_GRAY),
+                Text::literal(tr("Просто друкуй: назва українською чи англійською")).with_color(WHITE),
+                Text::literal(tr("@мод — лише предмети мода (@create)")).with_color(GRAY),
+                Text::literal(tr("ПКМ або Delete — очистити")).with_color(DARK_GRAY),
             ];
-            host.gui_tooltip(batch, &lines, at);
+            batch.gui_tooltip(&lines, at);
         }
     }
 
     /// A mouse button on the screen: the action to send, and whether the click was ours.
-    pub fn click(&mut self, screen: &NativeScreenView, button: i32, modifiers: u32) -> (Option<String>, bool) {
+    pub fn click(&mut self, screen: &ScreenView<'_>, button: i32, modifiers: u32) -> (Option<String>, bool) {
         let l = Layout::new(screen.rect);
         let m = screen.mouse;
         let shift = modifiers & 1 != 0;
@@ -534,7 +550,7 @@ impl Terminal {
     }
 
     /// The wheel over the terminal: whether it was ours.
-    pub fn wheel(&mut self, screen: &NativeScreenView, dy: f64) -> bool {
+    pub fn wheel(&mut self, screen: &ScreenView<'_>, dy: f64) -> bool {
         let l = Layout::new(screen.rect);
         if !inside(l.top(), screen.mouse) {
             return false;
@@ -563,4 +579,30 @@ mod tests {
             assert!(short(n).chars().count() <= 4, "{n}: {}", short(n));
         }
     }
+}
+
+/// A colour for a text component, as the old `Text::with_color` took it (0xRRGGBB).
+trait Colored {
+    fn with_color(self, rgb: u32) -> Text;
+}
+
+impl Colored for Text {
+    fn with_color(mut self, rgb: u32) -> Text {
+        self.style.color = Some(format!("#{:06X}", rgb & 0xFF_FFFF));
+        self.style.italic = Some(false);
+        self
+    }
+}
+
+/// The component's text without styles, children included.
+fn plain(t: &Text) -> String {
+    let mut out = match &t.content {
+        mod_api::text::TextContent::Literal(s) => s.clone(),
+        mod_api::text::TextContent::Translatable { fallback, key, .. } => fallback.clone().unwrap_or_else(|| key.clone()),
+        _ => String::new(),
+    };
+    for c in &t.children {
+        out.push_str(&plain(c));
+    }
+    out
 }

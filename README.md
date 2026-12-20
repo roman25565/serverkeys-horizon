@@ -1,17 +1,44 @@
-# Server keys (serverkeys)
+# Server Keys
 
-One Horizon client mod for the keys of all server mods. Players rebind the keys in
-Options → Mods → Server keys; each press goes to the server as a `<mod>:<action>` message on the
-`serverkeys:action` channel, and the server mod itself checks whether the player is allowed to do it.
+A native mod for [Horizon](https://playhorizon.dev) (Minecraft: Java Edition 26.3 in Rust), built for Horizon Nightly 2026-12-06 (`11cd443`), mod API 0.2. Mod id: `serverkeys`, version 0.14.1.
 
-Currently: progression (perks K, quests J, night vision N, dash forward R, dash up V).
+One client mod for the keys and screens of server-side mods on a Horizon server (made for the Hub server's progression, global storage and other mods).
 
-To add keys for another mod: add a line to `KEYS` (`serverkeys/api/src/lib.rs`), rebuild the client,
-and in the server mod handle `<mod id>:<action>` in the `net_from_client` hook.
-A vanilla client doesn't have this mod: for it there is the G window ("Quick actions").
+- **Keys:** every server action is a game key mapping in Options › Controls (Server keys). A press only tells the server which key was pressed; the server mod decides and checks everything.
+- **Perk screen:** when the server sends its perk tree, it is drawn as a night sky of constellations; a click on a star asks the server to buy that perk, and the server answers with the new tree.
+- **Storage terminal** and other panels drawn for server mods that ask for them.
 
-## License
+**Works only on a server that runs the matching server mods.** On any other server its channels stay silent (they are declared optional, so vanilla clients and clients without it still join).
 
-MIT, see [LICENSE](LICENSE). A mod for [Horizon](https://github.com/horizon-rust/horizon) (MIT, Ludovic Marie and the Horizon contributors).
+## What it does and doesn't do
+- **Network:** no connections of its own. It talks only to the server you are playing on, over the game's own connection, on the channels `serverkeys:action`, `serverkeys:tree` and the panel channels it declares.
+- **Files:** none besides the game's own key bindings and mod settings.
+- No telemetry, no downloads, nothing started.
 
-Unofficial project, not affiliated with Mojang Studios or Microsoft. Minecraft is a trademark of Mojang Synergies AB.
+MIT licensed.
+
+## Layout
+
+- `mod/`: the package's source. `cargo horizon-mod build` in `mod/` makes `target/horizon-mod/serverkeys.hmod`, byte for byte the file in the release.
+
+## Install
+
+From the release page: put `serverkeys-0.14.1.hmod` in your instance's `horizon-native-mods` folder, enable it in `horizon-mods.txt` (`mod.serverkeys:true`) and build with the Horizon Launcher:
+
+```sh
+horizon-launcher native-build --instance <instance> --version nightly-2026-12-06-11cd443 --trust-native-code
+```
+
+Native mods run unsandboxed, with your account's permissions: read the source first.
+
+## Build
+
+```sh
+cd mod
+horizon-launcher native-lock .   # only if Cargo.lock is missing
+cargo horizon-mod build
+```
+
+## Licence
+
+MIT, see `LICENSE`.
