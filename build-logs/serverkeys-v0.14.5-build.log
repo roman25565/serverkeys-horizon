@@ -1,0 +1,50 @@
+# Build proof: serverkeys 0.14.5
+date: 2026-12-22T09:40:22Z
+host: Linux 6.18.58.1-microsoft-standard-WSL2 x86_64
+rustc: rustc 1.99.1 (58cf8f9c3 2026-10-13)
+launcher: horizon-launcher 0.2.109
+source: https://github.com/roman25565/serverkeys-horizon at v0.14.5 (d7021978da867d873856296d8940b80ca6e0f1de)
+Note: switching to 'd7021978da867d873856296d8940b80ca6e0f1de'.
+
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+
+game = "26.3"
+horizon = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+--- cargo horizon-mod build (in mod/)
+SDK 11cd443 (build 11cd4438f756aa5ed1fb90802dfde0cf7a9e38be) in ./.horizon/sdk
+Built ./target/horizon-mod/serverkeys.hmod
+Nightly compatibility: portable. Carries forward automatically across Nightlies while the API items it uses stay unchanged. No daily rebuild needed.
+exit 0
+built   8180e3a1f29efd80fc892e3d59fddc8ad13e93dcf6b432f94a6806a6c7c2f751
+release 8180e3a1f29efd80fc892e3d59fddc8ad13e93dcf6b432f94a6806a6c7c2f751 (serverkeys-0.14.5.hmod)
+MATCH: the release file is byte for byte the package built from the tag
+--- cargo horizon-mod check <release file>
+serverkeys 0.14.5 (native-mod, format native-1/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/e59da9094f0c2fdda6c627fe9eff22dec6a906f0, for 26.3)
+  103108 bytes, SHA-256 8180e3a1f29efd80fc892e3d59fddc8ad13e93dcf6b432f94a6806a6c7c2f751, unsigned
+  native source: unsandboxed; not executed by the registry check. Compile and test against the exact pinned Horizon and Mixins revisions before review.
+Nightly compatibility: portable. Carries forward automatically across Nightlies while the API items it uses stay unchanged. No daily rebuild needed.
+--- horizon-launcher native-build (client, nightly-2026-12-06-11cd443)
+serverkeys.hmod
+Getting the mod tools for the Dec 6 update: 0 of 76 MB
+Getting the mod tools for the Dec 6 update: 75 of 76 MB
+Prebuilt game: only the mods compile (optimized)
+Compiling the mods against the prebuilt game
+Compiling serverkeys (1 of 1)
+Installing the build
+Your mods are built (took 10 s).
+native-11cd443-689e79efc084 built and selected for its instance.
+exit 0
