@@ -79,8 +79,25 @@ struct Entry {
     name: String,
     /// Lowercase: id, names, the stack's own name.
     hay: String,
-    stack: ItemStack,
+    /// The name in lowercase, to sort by.
+    low: String,
+    /// The stack as the server wrote it, and the stack itself once it was on screen (reading
+    /// tens of thousands at once would hold the game up).
+    snbt: String,
+    stack: Option<ItemStack>,
     count: u64,
+}
+
+impl Entry {
+    fn load(&mut self, host: &dyn Host) {
+        if self.stack.is_none() {
+            self.stack = host.item_from_snbt(&self.snbt).or_else(|| {
+                [self.id.as_str(), "minecraft:barrier"]
+                    .iter()
+                    .find_map(|id| ItemStack::new(host.item_key(&Identifier::parse(id).ok()?)?, 1))
+            });
+        }
+    }
 }
 
 /// The open terminal.
@@ -93,6 +110,12 @@ pub struct Terminal {
     scroll: usize,
     /// The entries shown, in order; None when it must be worked out again.
     shown: Option<Vec<u32>>,
+    /// The storage changed since `shown` was made: it is made again once `next_sort` passes (a
+    /// big list arrives in hundreds of parts, and sorting it for each one froze the game).
+    stale: bool,
+    next_sort: Option<Instant>,
+    /// How many items in all.
+    total: u128,
     opened: Option<Instant>,
     /// The chest's title, as the server gave it: the terminal draws over that chest only.
     title: String,
@@ -139,7 +162,7 @@ impl Layout {
 /// when the mouse is over it.
 fn text_button(host: &dyn ClientHost, batch: &mut dyn DrawContext, r: [f32; 4], label: &str, hot: bool) {
     let w = batch.text_width(label);
-    batch.text(label, [(r[0] + (r[2] - w) / 2.0).round(), r[1] + 2.0], if hot { WHITE } else { DIM }, true);
+    batch.text(label, [(r[0] + (r[2] - w) / 2.0).round(), r[1] + 2.0], crate::opaque(if hot { WHITE } else { DIM }), true);
     if hot {
         batch.fill([r[0] + 2.0, r[1] + r[3] - 1.0, r[2] - 4.0, 1.0], 0xFFE6_EEFA);
     }
@@ -219,27 +242,30 @@ impl Terminal {
     }
 
     fn shown(&mut self) -> &[u32] {
-        if self.shown.is_none() {
+        let due = self.stale && self.next_sort.is_none_or(|t| Instant::now() >= t);
+        if self.shown.is_none() || due {
+            let from = Instant::now();
             let words = self.words();
-            let mut ids: Vec<u32> = self
+            let mut list: Vec<(&Entry, u32)> = self
                 .entries
                 .iter()
                 .filter(|(_, e)| matches(e, &words))
-                .map(|(id, _)| *id)
+                .map(|(id, e)| (e, *id))
                 .collect();
-            let e = &self.entries;
-            let by_name = |a: &u32, b: &u32| {
-                e[a].name
-                    .to_lowercase()
-                    .cmp(&e[b].name.to_lowercase())
-                    .then(a.cmp(b))
-            };
+            let by_name = |a: &(&Entry, u32), b: &(&Entry, u32)| a.0.low.cmp(&b.0.low).then(a.1.cmp(&b.1));
             match self.sort {
-                Sort::Count => ids.sort_by(|a, b| e[b].count.cmp(&e[a].count).then_with(|| by_name(a, b))),
-                Sort::Name => ids.sort_by(by_name),
-                Sort::Mod => ids.sort_by(|a, b| e[a].id.cmp(&e[b].id).then_with(|| by_name(a, b))),
+                Sort::Count => list.sort_unstable_by(|a, b| b.0.count.cmp(&a.0.count).then_with(|| by_name(a, b))),
+                Sort::Name => list.sort_unstable_by(by_name),
+                Sort::Mod => list.sort_unstable_by(|a, b| a.0.id.cmp(&b.0.id).then_with(|| by_name(a, b))),
             }
+            let ids = list.into_iter().map(|(_, id)| id).collect();
             self.shown = Some(ids);
+            self.stale = false;
+            // At most a twentieth of the time goes to sorting; a small storage sorts at once.
+            let now = Instant::now();
+            self.next_sort = Some(now + (now - from) * 20);
+            let max = self.max_scroll();
+            self.scroll = self.scroll.min(max);
         }
         self.shown.as_deref().unwrap_or(&[])
     }
@@ -281,41 +307,45 @@ impl Terminal {
                         continue;
                     };
                     let item = hay.split(' ').next().unwrap_or("minecraft:barrier").to_owned();
-                    let stack = host.item_from_snbt(snbt).or_else(|| {
-                        let key = host.item_key(&Identifier::parse(&item).ok()?)?;
-                        ItemStack::new(key, 1)
-                    });
-                    let Some(stack) = stack else { continue };
-                    self.entries.insert(
+                    let old = self.entries.insert(
                         id,
                         Entry {
                             id: item,
                             name: (*name).to_owned(),
                             hay: hay.to_lowercase(),
-                            stack,
+                            low: name.to_lowercase(),
+                            snbt: (*snbt).to_owned(),
+                            stack: None,
                             count,
                         },
                     );
+                    self.total += u128::from(count);
+                    self.total -= old.map_or(0, |e| u128::from(e.count));
                 }
                 ["set", id, count] => {
                     if let (Ok(id), Ok(count)) = (id.parse::<u32>(), count.parse())
                         && let Some(e) = self.entries.get_mut(&id)
                     {
+                        self.total = self.total - u128::from(e.count) + u128::from(count);
                         e.count = count;
                     }
                 }
                 ["del", id] => {
                     if let Ok(id) = id.parse::<u32>() {
-                        self.entries.remove(&id);
+                        if let Some(e) = self.entries.remove(&id) {
+                            self.total -= u128::from(e.count);
+                        }
+                        // Not shown any more, whenever the list is sorted next.
+                        if let Some(shown) = &mut self.shown {
+                            shown.retain(|x| *x != id);
+                        }
                     }
                 }
                 ["close"] => return false,
                 _ => {}
             }
         }
-        self.shown = None;
-        let max = self.max_scroll();
-        self.scroll = self.scroll.min(max);
+        self.stale = true;
         true
     }
 
@@ -346,9 +376,9 @@ impl Terminal {
         batch.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], BOX);
         let blink = self.opened.is_none_or(|t| t.elapsed().as_millis() / 500 % 2 == 0);
         if self.search.is_empty() {
-            batch.text(tr("Пошук…"), [r[0] + 3.0, r[1] + 2.0], GRAY, false);
+            batch.text(tr("Пошук…"), [r[0] + 3.0, r[1] + 2.0], crate::opaque(GRAY), false);
             if blink {
-                batch.text("_", [r[0] + 3.0, r[1] + 2.0], WHITE, false);
+                batch.text("_", [r[0] + 3.0, r[1] + 2.0], crate::opaque(WHITE), false);
             }
         } else {
             // The end of the text when it is longer than the box.
@@ -356,10 +386,10 @@ impl Terminal {
             while batch.text_width(&shown) > r[2] - 12.0 && !shown.is_empty() {
                 shown.remove(0);
             }
-            batch.text(&shown, [r[0] + 3.0, r[1] + 2.0], WHITE, false);
+            batch.text(&shown, [r[0] + 3.0, r[1] + 2.0], crate::opaque(WHITE), false);
             if blink {
                 let w = batch.text_width(&shown);
-                batch.text("_", [r[0] + 3.0 + w, r[1] + 2.0], WHITE, false);
+                batch.text("_", [r[0] + 3.0 + w, r[1] + 2.0], crate::opaque(WHITE), false);
             }
         }
 
@@ -370,7 +400,7 @@ impl Terminal {
 
         // The grid.
         let total_kinds = self.entries.len();
-        let total: u128 = self.entries.values().map(|e| u128::from(e.count)).sum();
+        let total = self.total;
         let shown_len = self.shown().len();
         let mut hovered = None;
         for cell in 0..COLS * ROWS {
@@ -378,11 +408,14 @@ impl Terminal {
                 break;
             };
             let [sx, sy] = l.slot(cell);
-            let e = &self.entries[&id];
-            batch.item_stack(&e.stack, [sx, sy], 16.0);
+            let Some(e) = self.entries.get_mut(&id) else { continue };
+            e.load(host);
+            if let Some(stack) = &e.stack {
+                batch.item_stack(stack, [sx, sy], 16.0);
+            }
             let label = short(e.count);
             let w = batch.text_width(&label);
-            batch.text(&label, [sx + 17.0 - w, sy + 9.0], WHITE, true);
+            batch.text(&label, [sx + 17.0 - w, sy + 9.0], crate::opaque(WHITE), true);
             if inside([sx - 1.0, sy - 1.0, 18.0, 18.0], mouse) {
                 batch.fill([sx, sy, 16.0, 16.0], HOVER);
                 outline(host, batch, [sx - 1.0, sy - 1.0, 18.0, 18.0], 0xFFE6_EEFA);
@@ -396,8 +429,11 @@ impl Terminal {
                 tr("Нічого не знайдено")
             };
             let g = l.grid();
-            let w = batch.text_width(msg);
-            batch.text(msg, [g[0] + (g[2] - w) / 2.0, g[1] + 46.0], TEXT, true);
+            // The panel is narrower than the longer message: it goes on two lines.
+            for (i, line) in super::wrap(msg, 26).iter().enumerate() {
+                let w = batch.text_width(line);
+                batch.text(line, [(g[0] + (g[2] - w) / 2.0).round(), g[1] + 40.0 + i as f32 * 11.0], crate::opaque(TEXT), true);
+            }
         }
 
         // The scrollbar.
@@ -412,7 +448,7 @@ impl Terminal {
         // The status line and the deposit button.
         let st = l.status();
         let status = format!("{} {} · {}", group(total_kinds as u64), tr("видів"), short(total.min(u128::from(u64::MAX)) as u64));
-        batch.text(&status, [st[0] + 1.0, st[1] + 2.0], LABEL, true);
+        batch.text(&status, [st[0] + 1.0, st[1] + 2.0], crate::opaque(LABEL), true);
         let r = l.deposit();
         let hot_deposit = inside(r, mouse);
         text_button(host, batch, r, &tr("Покласти").to_uppercase(), hot_deposit);
@@ -425,7 +461,7 @@ impl Terminal {
                 Text::literal(e.name.clone()).with_color(WHITE),
                 Text::literal(format!("{}: {}", tr("У сховищі"), group(e.count))).with_color(GOLD),
             ];
-            let max = host.max_stack_size(e.stack.item()).unwrap_or(64).max(1);
+            let max = e.stack.as_ref().and_then(|s| host.max_stack_size(s.item())).unwrap_or(64).max(1);
             if max > 1 && e.count >= u64::from(max) {
                 let (full, rest) = (e.count / u64::from(max), e.count % u64::from(max));
                 let stacks = if rest == 0 {

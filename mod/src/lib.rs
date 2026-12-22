@@ -38,21 +38,39 @@ const CHANNEL: &str = "serverkeys:action";
 /// Protocol 5: and the progression altar and lab as screens like the perk map (see `panel`).
 const HELLO: &[u8] = b"hello:5";
 
-/// name (`<server mod>.<action>`), label, default key.
+/// name (`<server mod>.<action>`), label, default key. The number pad holds what is not needed in
+/// a fight (0-2 and + - . are the map's, see `hub_atlas`); R, V and ` stay under the left hand.
 const KEYS: &[(&str, &str, &str)] = &[
-    ("progression.perks", "Меню перків", "key.keyboard.k"),
+    ("progression.perks", "Меню перків", "key.keyboard.keypad.3"),
     ("progression.dash_forward", "Ривок вперед", "key.keyboard.r"),
     ("progression.dash_up", "Ривок вгору", "key.keyboard.v"),
-    ("progression.spirit", "Вихід з тіла", "key.keyboard.semicolon"),
-    ("progression.lab", "Лабораторія", "key.keyboard.apostrophe"),
-    ("progression.anchor", "Якір чанків", "key.keyboard.h"),
-    ("progression.horse", "Покликати коня", "key.keyboard.j"),
-    ("progression.bags", "Сідельні сумки", "key.keyboard.n"),
+    ("progression.spirit", "Вихід з тіла", "key.keyboard.keypad.4"),
+    ("progression.lab", "Лабораторія", "key.keyboard.keypad.5"),
+    ("progression.anchor", "Якір чанків", "key.keyboard.keypad.6"),
+    ("progression.horse", "Покликати коня", "key.keyboard.keypad.7"),
+    ("progression.bags", "Сідельні сумки", "key.keyboard.keypad.8"),
     ("progression.dig", "Копання 3×3 / 7×7", "key.keyboard.grave.accent"),
-    ("progression.clearcut", "Вирубка дерев", "key.keyboard.y"),
-    ("progression.flatten", "Вирівняти землю", "key.keyboard.u"),
-    ("global_storage.open", "Відкрити склад", "key.keyboard.i"),
+    ("progression.clearcut", "Вирубка дерев", "key.keyboard.keypad.multiply"),
+    ("progression.flatten", "Вирівняти землю", "key.keyboard.keypad.divide"),
+    ("global_storage.open", "Відкрити склад", "key.keyboard.keypad.9"),
 ];
+
+/// Create opens its Ponder library on a key it reads itself, which no settings screen shows. This
+/// Controls binding stands for it: [`ponder_key`] turns the bound key into Create's.
+pub(crate) const PONDER_KEY: &str = "create_ponder";
+const PONDER_FIXED: &str = "key.keyboard.k";
+
+/// What the other mods see as `key`: the bound key is Create's own, Create's own key is nothing
+/// once Ponder sits elsewhere.
+fn ponder_key<'a>(key: &'a str, bound: &str) -> &'a str {
+    if key == bound {
+        PONDER_FIXED
+    } else if key == PONDER_FIXED {
+        "key.keyboard.unknown"
+    } else {
+        key
+    }
+}
 
 /// From the server: a push for the local player (three f32, little-endian).
 const PUSH_CHANNEL: &str = "serverkeys:push";
@@ -401,7 +419,7 @@ fn draw_mount(batch: &mut dyn DrawContext, m: [f64; 4], rect: [f32; 4]) {
     batch.fill([x - 1.0, y - 1.0, w + 2.0, h + 2.0], 0xFF3A_4458);
     batch.fill([x, y, w, h], 0xF60A_0E16);
     for (i, (l, color)) in lines.iter().enumerate() {
-        batch.text(l, [x + 5.0, y + 4.0 + i as f32 * 10.0], *color, true);
+        batch.text(l, [x + 5.0, y + 4.0 + i as f32 * 10.0], crate::opaque(*color), true);
     }
 }
 
@@ -616,6 +634,11 @@ fn step(step: i32) {
 #[derive(Default)]
 struct ServerKeys;
 
+/// Set by a resource reload until the next tick.
+static RELOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Ticks, to look at the game's language now and then.
+static LANG_POLL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 #[mod_api::horizon_mod]
 impl Hooks for ServerKeys {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
@@ -630,9 +653,18 @@ impl Hooks for ServerKeys {
         }
         drop(view);
         drop(payloads);
-        for (name, label, key) in KEYS {
-            r.register_key_mapping(KeyRegistration::new(&key_id(name), key).label(&tr(label)));
+        for (name, _, key) in KEYS {
+            r.register_key_mapping(
+                KeyRegistration::new(&key_id(name), key)
+                    .label(&format!("key.{MOD_ID}.{}", key_id(name)))
+                    .context(KeyConflictContext::InGame),
+            );
         }
+        r.register_key_mapping(
+            KeyRegistration::new(PONDER_KEY, PONDER_FIXED)
+                .label(&format!("key.{MOD_ID}.{PONDER_KEY}"))
+                .context(KeyConflictContext::InGame),
+        );
     }
 
     fn player_logged_out(&self, _host: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {
@@ -655,8 +687,32 @@ impl Hooks for ServerKeys {
         panel::clear();
     }
 
+    /// The language screen reloads the resources. The session can't be read during the reload, so
+    /// the next tick takes the language.
+    fn client_resources_reloaded(&self, _: &mut dyn ClientHost, _: &mut mod_api::ClientResourcesReloadedEvent) {
+        RELOADED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Before Create's own listener: its Ponder key where the player bound it.
+    #[listener(priority = 100)]
+    fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
+        if host.playing()
+            && let Some((bound, _)) = host.mod_key(MOD_ID, PONDER_KEY)
+        {
+            event.key = ponder_key(event.key, &bound);
+        }
+    }
+
     /// Once a tick: send what was pressed and clicked.
     fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
+        // After the language screen's reload, and every two seconds besides: a language set
+        // another way (options.txt, a control command) reloads nothing.
+        let poll = LANG_POLL.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 40 == 0;
+        if RELOADED.swap(false, std::sync::atomic::Ordering::Relaxed) || poll {
+            if let Some(code) = host.client_session().client_language() {
+                words::set(&code);
+            }
+        }
         flush(host);
     }
 
@@ -893,4 +949,10 @@ impl Hooks for ServerKeys {
         event.fog.environmental_start = 0.0;
         event.fog.environmental_end = end;
     }
+}
+
+/// A text colour with its alpha: the game takes text colours as `argb`, and one with no alpha
+/// byte (`0xFFFFFF`) is fully transparent, so draws nothing (or only a faint shadow).
+pub(crate) fn opaque(c: u32) -> u32 {
+    if c >> 24 == 0 { c | 0xFF00_0000 } else { c }
 }

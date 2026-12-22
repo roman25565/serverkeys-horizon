@@ -325,7 +325,7 @@ pub(crate) fn chevron(host: &dyn ClientHost, batch: &mut dyn DrawContext, r: [f3
 
 /// Text centred on `x`.
 pub(crate) fn text_c(host: &dyn ClientHost, batch: &mut dyn DrawContext, s: &str, x: f32, y: f32, rgb: u32) {
-    batch.text(s, [(x - text_w(s) / 2.0).round(), y.round()], rgb, true);
+    batch.text(s, [(x - text_w(s) / 2.0).round(), y.round()], crate::opaque(rgb), true);
 }
 
 /// The sky itself: a dusk gradient, slow smoke and stars, all turning with the view.
@@ -563,10 +563,10 @@ fn draw_card(host: &dyn ClientHost, batch: &mut dyn DrawContext, sky: &Sky<'_>, 
     let mut x = cx - line_w / 2.0;
     for (k, (s, color)) in status.iter().enumerate() {
         if k > 0 {
-            batch.text("   ·   ", [x.round(), y.round()], 0x5A64_78, true);
+            batch.text("   ·   ", [x.round(), y.round()], crate::opaque(0x5A64_78), true);
             x += text_w("   ·   ");
         }
-        batch.text(s, [x.round(), y.round()], *color, true);
+        batch.text(s, [x.round(), y.round()], crate::opaque(*color), true);
         x += text_w(s);
     }
 }
@@ -581,7 +581,7 @@ fn draw_level(host: &dyn ClientHost, batch: &mut dyn DrawContext, sky: &Sky<'_>)
     let bar_w = (w * 0.26).clamp(80.0, 200.0);
     let total = text_w(&label) + 10.0 + bar_w;
     let lx = cx - total / 2.0;
-    batch.text(&label, [lx.round(), y], 0xF2F4_F8, true);
+    batch.text(&label, [lx.round(), y], crate::opaque(0xF2F4_F8), true);
     let bx = lx + text_w(&label) + 10.0;
     let by = y + 3.0;
     // Skyrim's bar: a thin track between two little caps.
@@ -593,10 +593,10 @@ fn draw_level(host: &dyn ClientHost, batch: &mut dyn DrawContext, sky: &Sky<'_>)
     diamond(host, batch, [bx + bar_w + 2.0, by + 1.5], 2.5, 0xFFC8_D0DC);
     if tree.need > 0 {
         let xp = format!("{} / {}", tree.xp, tree.need);
-        batch.text(&xp, [(bx + bar_w + 10.0).round(), y], 0x8C96_A8, true);
+        batch.text(&xp, [(bx + bar_w + 10.0).round(), y], crate::opaque(0x8C96_A8), true);
     }
     let tip = tr("← → гілки · Esc: закрити");
-    batch.text(tip, [x0 + w - text_w(tip) - 6.0, y], 0x5A64_78, true);
+    batch.text(tip, [x0 + w - text_w(tip) - 6.0, y], crate::opaque(0x5A64_78), true);
 }
 
 /// The top bar: the points on the left, the buttons on the right.
@@ -608,10 +608,10 @@ fn draw_top(host: &dyn ClientHost, batch: &mut dyn DrawContext, sky: &Sky<'_>, m
     }
     batch.fill([x0, y0, w, TOP], 0xB804_060A);
     let label = format!("{}:", tr("Очки перків").to_uppercase());
-    batch.text(&label, [x0 + 8.0, y0 + 6.0], 0xC4CA_D4, true);
+    batch.text(&label, [x0 + 8.0, y0 + 6.0], crate::opaque(0xC4CA_D4), true);
     let points = sky.tree.points.to_string();
     let color = if sky.tree.points > 0 { 0xFFE6_A0 } else { 0x8C96_A8 };
-    batch.text(&points, [x0 + 12.0 + text_w(&label), y0 + 6.0], color, true);
+    batch.text(&points, [x0 + 12.0 + text_w(&label), y0 + 6.0], crate::opaque(color), true);
     for (r, text, _) in sky.buttons() {
         let over = inside(r, mouse);
         let s = text.to_uppercase();

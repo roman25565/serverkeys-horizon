@@ -440,10 +440,10 @@ fn draw_card(host: &dyn ClientHost, batch: &mut dyn DrawContext, lay: &Layout<'_
     let mut x = cx - text_w(&joined.join(sep)) / 2.0;
     for (k, (s, color)) in status.iter().enumerate() {
         if k > 0 {
-            batch.text(sep, [x.round(), y.round()], 0x5A64_78, true);
+            batch.text(sep, [x.round(), y.round()], crate::opaque(0x5A64_78), true);
             x += text_w(sep);
         }
-        batch.text(s, [x.round(), y.round()], *color, true);
+        batch.text(s, [x.round(), y.round()], crate::opaque(*color), true);
         x += text_w(s);
     }
 }
@@ -459,8 +459,8 @@ fn draw_top(host: &dyn ClientHost, batch: &mut dyn DrawContext, lay: &Layout<'_>
     let p = lay.panel;
     if !p.label.is_empty() {
         let label = format!("{}:", p.label.to_uppercase());
-        batch.text(&label, [x0 + 8.0, y0 + 6.0], 0xC4CA_D4, true);
-        batch.text(&p.value, [x0 + 12.0 + text_w(&label), y0 + 6.0], 0xFFE6_A0, true);
+        batch.text(&label, [x0 + 8.0, y0 + 6.0], crate::opaque(0xC4CA_D4), true);
+        batch.text(&p.value, [x0 + 12.0 + text_w(&label), y0 + 6.0], crate::opaque(0xFFE6_A0), true);
     }
     text_c(host, batch, &p.title.to_uppercase(), x0 + w / 2.0, y0 + 6.0, 0xF2F4_F8);
     let r = lay.back();
@@ -523,7 +523,7 @@ pub fn draw(host: &dyn ClientHost, batch: &mut dyn DrawContext, rect: [f32; 4], 
     let y = y0 + h - BOTTOM + 4.0;
     text_c(host, batch, &panel.tip, x0 + w / 2.0, y, 0x8C96_A8);
     let tip = word(&TIP);
-    batch.text(tip, [x0 + w - text_w(tip) - 6.0, y], 0x5A64_78, true);
+    batch.text(tip, [x0 + w - text_w(tip) - 6.0, y], crate::opaque(0x5A64_78), true);
 }
 
 /// Turns `step` groups on, round the wheel.

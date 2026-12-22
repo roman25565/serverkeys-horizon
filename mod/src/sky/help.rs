@@ -27,6 +27,7 @@ const SUBTITLE: W = (
 );
 const SERVER: W = ("Клавіші сервера", "Server keys", "Клавиши сервера");
 const SCREEN: W = ("На екрані перків", "On the perk screen", "На экране перков");
+const MODS: W = ("Карта, будівництво, Create", "Map, building, Create", "Карта, стройка, Create");
 const GAME: W = ("Клавіші гри", "Game keys", "Клавиши игры");
 const FOOTER: W = (
     "Перепризначити: налаштування керування   ·   Esc або клік: назад",
@@ -52,15 +53,26 @@ const ABOUT: &[(&str, W)] = &[
     ("global_storage.open", ("Відкрити спільний склад", "Open the shared storage", "Открыть общий склад")),
 ];
 
+/// The keys of the server's other mods, as they are bound: (mod, key's id, name, what it does).
+const OTHERS: &[(&str, &str, W, W)] = &[
+    ("hub_atlas", "map", ("Карта світу", "World map", "Карта мира"), ("Перк «Картограф»", "The perk \"Cartographer\"", "Перк «Картограф»")),
+    ("hub_atlas", "minimap", ("Мінікарта", "Minimap", "Миникарта"), ("Показати або сховати", "Show or hide", "Показать или скрыть")),
+    ("hub_atlas", "waypoint", ("Нова мітка", "New waypoint", "Новая метка"), ("Там, куди дивишся", "Where you look", "Там, куда смотришь")),
+    ("hub_effortless", "menu", ("Режими будування", "Build modes", "Режимы стройки"), ("Тримати; перк «Будівельник»", "Hold; the perk \"Builder\"", "Держать; перк «Строитель»")),
+    ("hub_effortless", "undo", ("Скасувати побудову", "Undo a build", "Отменить постройку"), NONE),
+    ("horizonmatica", "open_menu", ("Схеми", "Schematics", "Схемы"), ("Перк «Принтер»", "The perk \"Printer\"", "Перк «Принтер»")),
+    ("serverkeys", "create_ponder", ("Довідка Create", "Create's Ponder", "Справка Create"), ("Як працюють механізми", "How the machines work", "Как работают механизмы")),
+];
+/// Create reads this one itself: it can't be bound to another key.
+const TOOLBELT: (W, W, W) = (("Alt", "Alt", "Alt"), ("Пояс інструментів", "Toolboxes", "Пояс инструментов"), ("Тримати біля ящика Create", "Hold near Create's toolbox", "Держать у ящика Create"));
+
 const NONE: W = ("", "", "");
 
 /// The perk screen's own keys: (key, what it does, more about it).
 const SCREEN_KEYS: &[(W, W, W)] = &[
     (("← →  A D", "← →  A D", "← →  A D"), ("Гортати гілки", "Turn branches", "Листать ветки"), NONE),
     (("Колесо", "Wheel", "Колесо"), ("Гортати гілки", "Turn branches", "Листать ветки"), ("Над зіркою: її радіус", "Over a star: its radius", "Над звездой: её радиус")),
-    (("+  −", "+  −", "+  −"), ("Радіус зірки", "Star's radius", "Радиус звезды"), ("Зірки під курсором", "The star under the cursor", "Звезды под курсором")),
     (("ЛКМ", "LMB", "ЛКМ"), ("Вивчити перк", "Learn a perk", "Изучить перк"), ("Клік по його зірці", "Click its star", "Клик по его звезде")),
-    (("Esc", "Esc", "Esc"), ("Закрити", "Close", "Закрыть"), NONE),
 ];
 
 /// The game's keys (their defaults) the server's mods use.
@@ -167,7 +179,14 @@ pub fn key_name(key: &str) -> String {
         return named.to_owned();
     }
     if let Some(n) = k.strip_prefix("keypad.") {
-        return format!("Num {}", n.to_uppercase());
+        return match n {
+            "add" => "Num +".to_owned(),
+            "subtract" => "Num -".to_owned(),
+            "multiply" => "Num *".to_owned(),
+            "divide" => "Num /".to_owned(),
+            "decimal" => "Num .".to_owned(),
+            n => format!("Num {}", n.to_uppercase()),
+        };
     }
     k.replace('.', " ").to_uppercase()
 }
@@ -187,14 +206,28 @@ enum Item {
 }
 
 /// Every line, with the server keys as `bound` says they are bound now.
-fn items(bound: &[String]) -> Vec<Item> {
+fn items(bound: &[String], others: &[Option<String>]) -> Vec<Item> {
+    let taken = |key: &str| bound.iter().chain(others.iter().flatten()).filter(|b| b.as_str() == key).count() > 1;
     let mut out = vec![Item::Head(w(&SERVER))];
     for (i, (name, label, _)) in KEYS.iter().enumerate() {
         let key = bound.get(i).map_or("key.keyboard.unknown", String::as_str);
         let unbound = key == "key.keyboard.unknown" || key.is_empty();
-        let clash = !unbound && bound.iter().filter(|b| b.as_str() == key).count() > 1;
+        let clash = !unbound && taken(key);
         let about = ABOUT.iter().find(|(n, _)| n == name).map_or("", |(_, a)| w(a));
         out.push(Item::Row { key: key_name(key), name: crate::words::t(label).to_owned(), about, clash, unbound });
+    }
+    if others.iter().any(Option::is_some) {
+        out.push(Item::Head(w(&MODS)));
+        for ((_, id, name, about), key) in OTHERS.iter().zip(others) {
+            // The mod is not here: no line.
+            let Some(key) = key else { continue };
+            let unbound = key == "key.keyboard.unknown" || key.is_empty();
+            out.push(Item::Row { key: key_name(key), name: w(name).to_owned(), about: w(about), clash: !unbound && taken(key), unbound });
+            if *id == crate::PONDER_KEY {
+                let (key, name, about) = &TOOLBELT;
+                out.push(Item::Row { key: w(key).to_owned(), name: w(name).to_owned(), about: w(about), clash: false, unbound: false });
+            }
+        }
     }
     for (head, keys) in [(&SCREEN, SCREEN_KEYS), (&GAME, GAME_KEYS)] {
         out.push(Item::Head(w(head)));
@@ -316,7 +349,13 @@ fn layout(rect: [f32; 4], items: &[Item]) -> Layout {
     }
     // The compact panel keeps a line along the bottom for the hovered row's text.
     let foot = if full { FOOT_H } else { FOOT_H + LINE_H + 2.0 };
-    let ph = TOP_H + body + foot;
+    // Still too tall (a high GUI scale): the rows move closer together.
+    let squeeze = ((h - 8.0 - TOP_H - foot) / body).min(1.0);
+    for p in &mut placed {
+        p.2 *= squeeze;
+        p.3 *= squeeze;
+    }
+    let ph = TOP_H + body * squeeze + foot;
     let panel = [x0 + (w - pw) / 2.0, y0 + ((h - ph) / 2.0).max(4.0), pw, ph];
     Layout { panel, cols, col_w, cap_w, full, placed }
 }
@@ -338,13 +377,14 @@ fn keycap(host: &dyn ClientHost, batch: &mut dyn DrawContext, x: f32, y: f32, la
     batch.fill([x, y - 2.0, kw, 12.0], rim);
     batch.fill([x + 1.0, y - 1.0, kw - 2.0, 10.0], 0xFF12_1722);
     batch.fill([x + 1.0, y - 1.0, kw - 2.0, 1.0], 0xFF2A_3346);
-    batch.text(label, [(x + (kw - text_w(label)) / 2.0).round(), y.round()], text, true);
+    batch.text(label, [(x + (kw - text_w(label)) / 2.0).round(), y.round()], crate::opaque(text), true);
 }
 
 /// The overview over the perk screen `rect`.
 pub fn draw(host: &dyn ClientHost, batch: &mut dyn DrawContext, rect: [f32; 4], mouse: [f32; 2]) {
     let bound: Vec<String> = KEYS.iter().map(|(n, _, d)| host.mod_key(MOD_ID, &crate::key_id(n)).map_or_else(|| (*d).to_owned(), |(k, _)| k)).collect();
-    let items = items(&bound);
+    let others: Vec<Option<String>> = OTHERS.iter().map(|(m, id, ..)| host.mod_key(m, id).map(|(k, _)| k)).collect();
+    let items = items(&bound, &others);
     let lay = layout(rect, &items);
     let [px, py, pw, ph] = lay.panel;
     let cx = px + pw / 2.0;
@@ -374,7 +414,7 @@ pub fn draw(host: &dyn ClientHost, batch: &mut dyn DrawContext, rect: [f32; 4], 
         let y = body_y + y;
         match &items[k] {
             Item::Head(text) => {
-                batch.text(&text.to_uppercase(), [x.round(), (y + 3.0).round()], 0xE8C8_7A, true);
+                batch.text(&text.to_uppercase(), [x.round(), (y + 3.0).round()], crate::opaque(0xE8C8_7A), true);
                 for s in 0..8 {
                     let a = 1.0 - s as f32 / 8.0;
                     let seg = lay.col_w / 8.0;
@@ -407,10 +447,10 @@ pub fn draw(host: &dyn ClientHost, batch: &mut dyn DrawContext, rect: [f32; 4], 
                 keycap(host, batch, x + lay.cap_w - kw, top, key, rim, text);
                 let nx = x + lay.cap_w + 8.0;
                 let name = &fit(name, lay.col_w - lay.cap_w - 8.0);
-                batch.text(name, [nx.round(), top.round()], if over { 0xFFFF_FF } else { 0xDCE4_F0 }, true);
+                batch.text(name, [nx.round(), top.round()], crate::opaque(if over { 0xFFFF_FF } else { 0xDCE4_F0 }), true);
                 if lay.full {
                     for (l, line) in about_lines(about, lay.col_w - lay.cap_w - 8.0).iter().enumerate() {
-                        batch.text(line, [nx.round(), (top + LINE_H * (l + 1) as f32).round()], 0x8C96_A8, true);
+                        batch.text(line, [nx.round(), (top + LINE_H * (l + 1) as f32).round()], crate::opaque(0x8C96_A8), true);
                     }
                 }
             }
@@ -459,7 +499,7 @@ mod tests {
         let mut b = bound();
         b[1] = b[0].clone();
         b[2] = "key.keyboard.unknown".to_owned();
-        let rows: Vec<(bool, bool)> = items(&b)
+        let rows: Vec<(bool, bool)> = items(&b, &[])
             .into_iter()
             .filter_map(|i| match i {
                 Item::Row { clash, unbound, .. } => Some((clash, unbound)),
@@ -471,7 +511,8 @@ mod tests {
 
     #[test]
     fn fits_on_small_and_large_screens() {
-        let items = items(&bound());
+        let others: Vec<Option<String>> = (0..OTHERS.len()).map(|i| Some(format!("key.keyboard.f{i}"))).collect();
+        let items = items(&bound(), &others);
         // The smallest GUI (320 × 240), 720p and 1080p at scales 3 and 4, and bigger.
         for rect in [[0.0, 0.0, 320.0, 240.0], [0.0, 0.0, 427.0, 240.0], [0.0, 0.0, 480.0, 270.0], [0.0, 0.0, 640.0, 360.0], [0.0, 0.0, 960.0, 540.0]] {
             let lay = layout(rect, &items);
@@ -489,9 +530,9 @@ mod tests {
         }
         // A big screen has room for the second lines.
         assert!(layout([0.0, 0.0, 960.0, 540.0], &items).full);
-        // At 1080p (GUI scale 3) the server keys stay in one column, under their heading.
+        // At 1080p (GUI scale 3) the server keys stay in one column, under their heading; the texts
+        // are along the bottom, for the row under the mouse.
         let lay = layout([0.0, 0.0, 640.0, 360.0], &items);
-        assert!(lay.full);
         assert!(lay.placed[..=KEYS.len()].iter().all(|p| p.1 == 0), "{:?}", lay.placed);
     }
 }
