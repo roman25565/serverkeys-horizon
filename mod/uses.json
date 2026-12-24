@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "made_for": "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be",
+  "made_for": "fe2aeab55844548807f4d4569ef6d4eae54906b1",
   "entries": [
     {
       "id": "capability:registries",
@@ -135,6 +135,10 @@
       "hash": "6a2f49631da919bfcfd0aa444f41a258"
     },
     {
+      "id": "handle:PlayerRef::title",
+      "hash": "a2083c386bf621cefa44d3910670f35b"
+    },
+    {
       "id": "handle:PlayerRef::uuid",
       "hash": "06651e6de0106bd4101e08929c101bbe"
     },
@@ -209,6 +213,10 @@
     {
       "id": "handle:text::Text::new",
       "hash": "cfec9783240b723d6dcff395c39e5004"
+    },
+    {
+      "id": "handle:text::Text::plain",
+      "hash": "45d54a73343ee9769940cf72e70a377d"
     },
     {
       "id": "hook:client_disconnecting",
@@ -938,6 +946,7 @@
         "Debug",
         "Display",
         "Eq",
+        "Hash",
         "JavaKey",
         "Ord",
         "PartialEq",
@@ -1249,7 +1258,7 @@
     },
     {
       "id": "type:PayloadSendError",
-      "hash": "7b351b73e524cc134e783efb714deb4f",
+      "hash": "3c608ffd702b81b014269358f0464898",
       "impls": [
         "Clone",
         "Debug",
@@ -1353,6 +1362,7 @@
         "Clone",
         "Debug",
         "Default",
+        "From<wire::published::Screen>",
         "PartialEq"
       ],
       "built": "full",
@@ -1859,6 +1869,74 @@
     {
       "id": "type:text::TextStyle.italic",
       "hash": "9d94eb0b85dcccd846a23d53eb1011bb"
+    },
+    {
+      "id": "type:wire::published::Screen",
+      "hash": "af9ca6ca069faa7a811f2bd91230fdc1",
+      "impls": [
+        "Clone",
+        "Debug",
+        "Default",
+        "From<&Screen>",
+        "PartialEq"
+      ],
+      "built": "full",
+      "fields_hash": "507ce43340a92b4eeede4a28a86c7947",
+      "fields": [
+        "width",
+        "height",
+        "slots",
+        "inventory_y",
+        "inventory_x",
+        "armor_x",
+        "armor_y",
+        "offhand_x",
+        "offhand_y",
+        "own_labels",
+        "own_background",
+        "recipe_book",
+        "recipe_book_toggle",
+        "unplaced"
+      ],
+      "built_at": "src/panel.rs:171"
+    },
+    {
+      "id": "type:wire::published::Screen.height",
+      "hash": "c74c9a2c3a1c58662bc73414df37aa42"
+    },
+    {
+      "id": "type:wire::published::Screen.width",
+      "hash": "c74c9a2c3a1c58662bc73414df37aa42"
+    },
+    {
+      "id": "type:wire::published::ScreenSlot",
+      "hash": "af9ca6ca069faa7a811f2bd91230fdc1",
+      "impls": [
+        "Clone",
+        "Debug",
+        "Default",
+        "PartialEq"
+      ],
+      "built": "none"
+    },
+    {
+      "id": "type:wire::published::ScreenSlot.position",
+      "hash": "2a83e5bc3c485cb1f3bee3dc5c8540bb"
+    },
+    {
+      "id": "type:wire::published::ScreenSlotOrPosition",
+      "hash": "4ea2ff897957788f427a70b5ebcd6910",
+      "impls": [
+        "Clone",
+        "Debug",
+        "Default",
+        "PartialEq"
+      ],
+      "built": "none"
+    },
+    {
+      "id": "type:wire::published::ScreenSlotOrPosition.0",
+      "hash": "f1855247e7702d43d6544a5844815b98"
     }
   ]
 }

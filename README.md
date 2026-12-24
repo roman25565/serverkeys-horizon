@@ -1,6 +1,6 @@
 # Server Keys
 
-A native mod for [Horizon](https://playhorizon.dev) (Minecraft: Java Edition 26.3 in Rust), built for Horizon Nightly 2026-12-06 (`11cd443`), mod API 0.2. Mod id: `serverkeys`, version 0.14.5.
+A native mod for [Horizon](https://playhorizon.dev) (Minecraft: Java Edition 26.4.1 in Rust), built against Horizon `fe2aeab` using only the mod API, so it fits later builds (checked on Nightly 2026-12-24, `ee172b7`), mod API 0.2. Mod id: `serverkeys`, version 0.14.6.
 
 One client mod for the keys and screens of server-side mods on a Horizon server (made for the Hub server's progression, global storage and other mods).
 
@@ -23,10 +23,10 @@ MIT licensed.
 
 ## Install
 
-From the release page: put `serverkeys-0.14.5.hmod` in your instance's `horizon-native-mods` folder, enable it in `horizon-mods.txt` (`mod.serverkeys:true`) and build with the Horizon Launcher:
+From the release page: put `serverkeys-0.14.6.hmod` in your instance's `horizon-native-mods` folder, enable it in `horizon-mods.txt` (`mod.serverkeys:true`) and build with the Horizon Launcher:
 
 ```sh
-horizon-launcher native-build --instance <instance> --version nightly-2026-12-06-11cd443 --trust-native-code
+horizon-launcher native-build --instance <instance> --version nightly-2026-12-24-ee172b7 --trust-native-code
 ```
 
 Native mods run unsandboxed, with your account's permissions: read the source first.
