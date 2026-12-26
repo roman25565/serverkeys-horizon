@@ -23,6 +23,7 @@
 use mod_api::*;
 use std::sync::{Arc, Mutex};
 
+mod adv;
 mod panel;
 mod sky;
 mod terminal;
@@ -505,6 +506,7 @@ fn receive(host: &dyn ClientHost, channel: &str, data: &[u8]) {
                 s.open |= open;
             });
             if open {
+                adv::hide();
                 // The map takes the screen back from the altar or the lab.
                 panel::hide();
             }
@@ -517,6 +519,7 @@ fn receive(host: &dyn ClientHost, channel: &str, data: &[u8]) {
                 }
                 panel::hide();
             } else if panel::receive(text) {
+                adv::hide();
                 sky::help::hide();
                 // Over the perk map it just takes its place on the same screen.
                 if host.mod_screen() != Some(MOD_ID) {
@@ -573,6 +576,9 @@ fn flush(host: &mut dyn ClientHost) {
     }
     if close {
         host.mod_screen_close(MOD_ID);
+    }
+    if open {
+        adv::hide();
     }
     if open && host.mod_screen() != Some(MOD_ID) && !host.mod_screen_open(MOD_ID) {
         panel::hide();
@@ -651,6 +657,8 @@ impl Hooks for ServerKeys {
         for channel in TO_CLIENT {
             view.play_to_client(PayloadId(channel.to_owned()), Some(Arc::new(FromServer(channel))));
         }
+        view.play_to_server(PayloadId(adv::ASK.to_owned()), Arc::new(adv::FromClient));
+        view.play_to_client(PayloadId(adv::TREE.to_owned()), Some(Arc::new(adv::FromServer)));
         drop(view);
         drop(payloads);
         for (name, _, key) in KEYS {
@@ -665,6 +673,13 @@ impl Hooks for ServerKeys {
                 .label(&format!("key.{MOD_ID}.{PONDER_KEY}"))
                 .context(KeyConflictContext::InGame),
         );
+    }
+
+    /// `/reload`: the advancements may have changed.
+    fn tags_updated(&self, _host: HostSide, event: &mut TagsUpdatedEvent) {
+        if let TagsUpdateCause::ServerDataLoad { reload: true } = event.cause {
+            adv::server::reloaded();
+        }
     }
 
     fn player_logged_out(&self, _host: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {
@@ -685,6 +700,7 @@ impl Hooks for ServerKeys {
         *s = None;
         drop(s);
         panel::clear();
+        adv::client::clear();
     }
 
     /// The language screen reloads the resources. The session can't be read during the reload, so
@@ -714,10 +730,28 @@ impl Hooks for ServerKeys {
             }
         }
         flush(host);
+        adv::client::tick(host);
+    }
+
+    /// The game's advancements screen gives way to ours.
+    fn screen_opening(&self, _host: &dyn ClientHost, event: &mut ScreenOpeningEvent<'_>) -> Option<ScreenOpening> {
+        (event.new.id == "advancements" && adv::take_over()).then_some(ScreenOpening::ModScreen)
+    }
+
+    fn screen_mouse_dragged_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseDraggedPreEvent<'_>) -> Flow {
+        if !adv::on(host) {
+            return Flow::Continue;
+        }
+        adv::client::drag(event.screen.rect, event.delta);
+        Flow::Cancel
     }
 
     /// A key on the perk screen, the altar, the lab or the terminal.
     fn screen_key_pressed_pre(&self, host: &dyn ClientHost, event: &mut ScreenKeyPressedPreEvent<'_>) -> Flow {
+        if adv::on(host) {
+            let s = event.screen;
+            return if adv::client::key(s.rect, s.mouse, event.key, event.modifiers) { Flow::Cancel } else { Flow::Continue };
+        }
         if host.mod_screen() == Some(MOD_ID) && panel::shown() {
             // The altar's or the lab's screen: ← → (A D) turn it.
             if panel::key(event.key) {
@@ -758,7 +792,10 @@ impl Hooks for ServerKeys {
     }
 
     /// Typing goes to the terminal's search box.
-    fn screen_char_typed_pre(&self, _host: &dyn ClientHost, event: &mut ScreenCharTypedPreEvent<'_>) -> Flow {
+    fn screen_char_typed_pre(&self, host: &dyn ClientHost, event: &mut ScreenCharTypedPreEvent<'_>) -> Flow {
+        if adv::on(host) {
+            return if adv::client::typed(event.c) { Flow::Cancel } else { Flow::Continue };
+        }
         let screen = event.screen;
         let c = event.c;
         let took = with(|s| match s.term.as_mut() {
@@ -772,6 +809,10 @@ impl Hooks for ServerKeys {
     }
 
     fn screen_mouse_scrolled_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseScrolledPreEvent<'_>) -> Flow {
+        if adv::on(host) {
+            adv::client::wheel(event.screen.rect, event.screen.mouse, event.scroll[1] as f32);
+            return Flow::Cancel;
+        }
         // The wheel over a star with a radius changes it; anywhere else it turns the sky.
         if host.mod_screen() == Some(MOD_ID) && panel::shown() {
             let dy = event.scroll[1];
@@ -801,9 +842,13 @@ impl Hooks for ServerKeys {
 
     fn screen_mouse_button_released_pre(
         &self,
-        _host: &dyn ClientHost,
+        host: &dyn ClientHost,
         _event: &mut ScreenMouseButtonReleasedPreEvent<'_>,
     ) -> Flow {
+        if adv::on(host) {
+            adv::client::release();
+            return Flow::Cancel;
+        }
         if with(|s| std::mem::take(&mut s.press_ours)) { Flow::Cancel } else { Flow::Continue }
     }
 
@@ -831,6 +876,10 @@ impl Hooks for ServerKeys {
         if host.mod_screen() != Some(MOD_ID) {
             return;
         }
+        if adv::on(host) {
+            adv::client::draw(host, event.draw, screen.rect, screen.mouse);
+            return;
+        }
         let t = started().elapsed().as_secs_f32();
         if panel::shown() {
             panel::draw(host, event.draw, screen.rect, screen.mouse, t);
@@ -853,6 +902,10 @@ impl Hooks for ServerKeys {
     }
 
     fn screen_mouse_button_pressed_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
+        if adv::on(host) {
+            adv::client::press(event.screen.rect, event.screen.mouse, event.button);
+            return Flow::Cancel;
+        }
         let screen = event.screen;
         if host.mod_screen().is_none() {
             let took = with(|s| {
